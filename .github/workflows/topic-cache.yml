@@ -23,24 +23,41 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      # 模仿 dailystock 项目 fupan/fetch.py：动态交易日历替代硬编码 holidays_2026，
+      # 避免 2027 年起节假日表失效导致交易日误判（非交易日误跑/交易日漏跑）。
+      - name: Install trade calendar dependency
+        run: pip install "akshare==1.20.73" pandas
+
       - name: Check if today is a trading day
         id: trading-day
         run: |
           python3 << 'EOF'
           import datetime, sys
+          import akshare as ak
+
           today = datetime.date.today()
-          if today.weekday() >= 5:
-              print('skip=true')
-              sys.exit(0)
-          holidays_2026 = {
-              '2026-01-01','2026-01-02','2026-01-03',
-              '2026-02-16','2026-02-17','2026-02-18','2026-02-19','2026-02-20',
-              '2026-04-04','2026-04-05','2026-04-06',
-              '2026-05-01','2026-05-02','2026-05-03','2026-05-04','2026-05-05',
-              '2026-05-30','2026-05-31','2026-06-01',
-              '2026-10-01','2026-10-02','2026-10-03','2026-10-04','2026-10-05','2026-10-06','2026-10-07',
-          }
-          if today.isoformat() in holidays_2026:
+
+          def get_trade_dates():
+              try:
+                  fn = getattr(ak, 'calendar_trade_date_hist_sina', None)
+                  if fn is None:
+                      fn = getattr(ak, 'tool_trade_date_hist_sina', None)
+                  if fn is None:
+                      raise AttributeError('akshare 交易日历接口不可用')
+                  df = fn()
+                  return {str(d).replace('-', '') for d in df['trade_date']}
+              except Exception as e:
+                  print(f'交易日历获取失败（降级工作日近似）: {str(e)[:80]}', file=sys.stderr)
+                  return None
+
+          calendar = get_trade_dates()
+
+          def is_trade_date(d):
+              if calendar:
+                  return d.strftime('%Y%m%d') in calendar
+              return d.weekday() < 5
+
+          if not is_trade_date(today):
               print('skip=true')
               sys.exit(0)
           print('skip=false')
